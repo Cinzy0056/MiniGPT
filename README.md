@@ -1,54 +1,42 @@
 # MiniGPT From Scratch
 
-用 PyTorch 从零构建一个小型字符级语言模型。项目从一次可以手算的权重更新开始，逐步探索一个问题：给定一段文字，模型如何学会预测下一个字符？
+用 PyTorch 手写字符级 GPT，从「给定前文，猜下一个字符」出发，实现因果注意力、训练、权重保存和逐字续写。基准模型有 **429,056 个参数**，可在 CPU 上运行。
 
-Build a small character-level language model in PyTorch, starting with a weight update you can check by hand. The project explores how a model learns to predict the next character from the text it has already seen.
+A character-level GPT built in PyTorch, from causal attention to checkpoint loading and autoregressive sampling. The baseline runs on a CPU with **429,056 parameters**.
 
-[运行示例 · Run the example](#start) · [模型设计 · Model design](#model) · [实验方案 · Experiments](#experiments) · [中文路线图 · Roadmap in Chinese](./MiniGPT_从零实现项目路线图.md)
-
-<a id="start"></a>
+[实验结果 · Results](#results) · [中文实验笔记 · Study notes](reports/analysis.md) · [生成样例 · Samples](reports/samples.md) · [数据说明 · Data](data/README.md)
 
 ## 快速开始 · Quick start
 
-[线性层实验](./an%20easy%20Linear.py) 可以独立运行。它在内存中创建数据，只需 Python 和 PyTorch，普通 CPU 即可完成。下文的 MiniGPT 架构、训练和生成流程是项目设计方案。
+在项目根目录打开 PowerShell。下面的命令创建环境、下载数据、运行测试、训练并续写。已有虚拟环境时可以跳过第一行。
 
-The [linear layer experiment](./an%20easy%20Linear.py) runs on a CPU with Python and PyTorch. It creates its own data in memory. The MiniGPT architecture, training workflow and generation procedure below describe the planned implementation.
-
-在项目根目录打开 PowerShell。若已在 `.venv` 中安装 PyTorch，直接运行最后一行即可。
-
-Open PowerShell in the project root. If your `.venv` already has PyTorch installed, run just the last line.
+Run these commands in PowerShell from the repository root. Skip the first line if the environment already exists.
 
 ```powershell
 python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install torch
-.\.venv\Scripts\python.exe "an easy Linear.py"
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe data/download_shakespeare.py
+.\.venv\Scripts\python.exe -m pytest -q
+.\.venv\Scripts\python.exe -m scripts.train
+.\.venv\Scripts\python.exe -m scripts.sample --prompt "ROMEO:" --max-new-tokens 160 --temperature 1.0
 ```
 
-**验证环境 · Tested on**　Windows · Python 3.14.6 · PyTorch 2.15.0+cpu
+训练读取 [small.yaml](configs/small.yaml)，先在固定样本上检查损失能否下降，再用新模型训练。每次运行保存独立的 `checkpoints/<run>/model.pt` 和 `outputs/<run>/experiments.csv`。续写默认加载最新训练目录，可用 `--checkpoint` 指定权重。结果追加到 `outputs/samples.txt`。
 
-### 一次参数更新 · One training step
+Training checks whether a separate model can fit a fixed batch before starting a fresh run. Each checkpoint includes the model, optimizer, vocabulary, configuration and step. Sampling uses the latest run by default. Pass `--checkpoint` to choose a file. Samples are appended to `outputs/samples.txt`.
 
-输入包含两个样本，每个样本有三个位置，每个位置的输入都是 `[1, 1, 1, 1]`。所有位置共用同一个线性层，目标值均为 1。试着观察脚本打印的权重、梯度和预测值，看看哪一步改变了模型。
+## 数据与实现 · Data and implementation
 
-The batch contains two samples with three positions each. Every position receives the same input, `[1, 1, 1, 1]`, and has a target of 1. A single linear layer processes all positions. Compare the printed weights, gradients and predictions to see when the model changes.
+Tiny Shakespeare 包含 1,115,394 个字符，词表有 65 项。按顺序将前 90% 用于训练，后 10% 用于验证，再分别抽取窗口。保留大小写、换行和标点。语料从上游单独下载，数据许可信息见[数据说明](data/README.md)。
 
-| 观察项 / Measurement | 更新前 / Before | 更新后 / After |
-| --- | ---: | ---: |
-| 每个权重 / Each weight | 0 | 0.2 |
-| 每个位置的预测值 / Prediction per position | 0 | 0.8 |
-| 均方误差 / Mean squared error | 1.0 | 0.04 |
+Tiny Shakespeare contains 1,115,394 characters and 65 distinct symbols. We split the text sequentially 90/10 before sampling windows, preserving case, punctuation and line breaks. See the [data notes](data/README.md) for provenance and usage.
 
-`loss.backward()` 算出每个权重的梯度，`optimizer.step()` 用学习率为 0.1 的 SGD 更新权重。由于输入全是 1 且没有偏置，预测值正好等于四个权重之和。
-
-`loss.backward()` computes the gradient of each weight. Then `optimizer.step()` applies SGD with a learning rate of 0.1. With all inputs equal to 1 and no bias, the prediction is the sum of the four weights.
-
-```text
-weight     = 0 − 0.1 × (−2) = 0.2
-prediction = 4 × 0.2        = 0.8
-loss       = (0.8 − 1)²     = 0.04
-```
-
-<a id="model"></a>
+| 模块 / Module | 入口 / Source |
+| --- | --- |
+| 字符编号与错位目标 / Encoding and shifted targets | [Tokenizer](minigpt/tokenizer.py) · [Dataset](minigpt/dataset.py) |
+| 因果掩码和多头注意力 / Causal masking and attention | [Attention](minigpt/attention.py) |
+| 残差、前馈层和预测 / Residuals, FFN and prediction | [GPT](minigpt/model.py) |
+| 梯度裁剪、评估和采样 / Gradient clipping, evaluation and sampling | [Train](scripts/train.py) · [Generate](minigpt/generate.py) · [Sample](scripts/sample.py) |
 
 ## 从文本到训练样本 · From text to training pairs
 
@@ -92,7 +80,7 @@ LayerNorm → LM head                            [B, T, V]
 
 ### 初始实验配置 · Baseline configuration
 
-| 参数 / Parameter | 设计值 / Planned value |
+| 参数 / Parameter | 基准值 / Value |
 | --- | ---: |
 | 分词方式 / Tokenization | 字符级 / Character-level |
 | 解码器层数 / Decoder blocks | 2 |
@@ -106,46 +94,45 @@ LayerNorm → LM head                            [B, T, V]
 | 优化器 / Optimizer | AdamW |
 | 学习率 / Learning rate | 3e-4 |
 
-## 数据、训练与生成 · Data, training and generation
+<a id="results"></a>
 
-**语料准备 · Corpus preparation**
+## 对照实验 · Controlled experiments
 
-设计中使用 UTF-8 纯文本语料，在 `data/README.md` 记录来源、许可和预处理方式。先划分训练集和验证集，再分别采样连续片段，避免重叠窗口把相同文本带到两个集合中。
+Windows · Python 3.14.6 · PyTorch 2.15.0 CPU · 4 threads · seed 42 · 50 steps · 16 × 128 tokens/step
 
-The data pipeline calls for a UTF-8 text corpus with its source, license and preprocessing documented in `data/README.md`. Splitting the text before sampling contiguous windows prevents overlapping windows from leaking text across the training and validation sets.
+每组只改一个变量，三组共用 base。所有模型使用相同的训练窗口和固定评估样本。耗时含定期评估。PPL 为验证损失的自然指数，按字符计算。
 
-**训练 · Training**
+Each comparison changes one setting relative to the shared baseline. All runs use identical training windows and evaluation batches. Times include periodic evaluation. Character perplexity is exp(validation loss).
 
-线性层实验预测一个数，使用均方误差。语言模型需要从整个词表中选出下一个字符，因此训练时用交叉熵衡量预测分数与正确字符之间的差距。定期在验证集上计算损失，并保存模型参数、配置和字符映射。
+| Run | Layers | Heads | LR | Params | Train | Val | PPL | Time (s) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| base | 2 | 4 | 0.0003 | 429,056 | 2.987 | 3.036 | 20.83 | 15.43 |
+| layers1 | 1 | 4 | 0.0003 | 231,168 | 3.068 | 3.124 | 22.74 | 5.37 |
+| layers4 | 4 | 4 | 0.0003 | 824,832 | 2.898 | 2.953 | 19.17 | 23.40 |
+| heads2 | 2 | 2 | 0.0003 | 429,056 | 2.984 | 3.034 | 20.77 | 10.05 |
+| heads8 | 2 | 8 | 0.0003 | 429,056 | 2.990 | 3.040 | 20.91 | 17.84 |
+| lr_low | 2 | 4 | 0.0001 | 429,056 | 3.444 | 3.477 | 32.35 | 10.51 |
+| lr_high | 2 | 4 | 0.001 | 429,056 | 2.650 | 2.685 | 14.66 | 11.67 |
 
-The linear experiment predicts a number and uses mean squared error. The language model chooses the next character from a vocabulary, so training uses cross-entropy to score each prediction against the correct character. The training plan includes periodic validation and saving model weights, configuration and character mappings together.
+![七组训练与验证损失曲线 / Train and validation loss](reports/loss.png)
 
-**生成 · Generation**
+本轮学习率 0.001 的验证损失最低。改变头数时，验证损失差距小于 0.007。四层模型优于单层模型，同时训练耗时更长。单次短训练只能比较早期学习速度，生成结果仍有大量拼写错误。
 
-加载权重和对应词表后，将提示文本编码为 ID。每轮取最近一个上下文窗口，用最后一个位置的分数计算概率，采样一个字符并追加到文本末尾。重复这个过程就能逐字续写。
+The 0.001 learning rate reached the lowest validation loss. Changing head count moved validation loss by less than 0.007. Four layers improved on one layer at higher training cost. These single-seed runs measure early learning. Generated passages still contain many misspellings.
 
-After loading the weights and matching vocabulary, encode the prompt as token IDs. At each step, take the most recent context window, convert the final position’s scores into probabilities, sample one character and append it. Repeat to extend the text one character at a time.
+[完整指标 · Raw CSV](reports/metrics.csv) · [固定配置 · Baseline snapshot](reports/baseline.yaml) · [实验解读 · Analysis](reports/analysis.md) · [各组续写 · Samples](reports/samples.md)
 
-<a id="experiments"></a>
+复现实验时使用与快照相同的 small.yaml。第一条命令运行全部比较并绘图，第二条可单独重绘。新结果保存在 `outputs/comparison/`。
 
-## 验证与对照实验 · Verification and experiments
+Use the baseline settings above. The first command trains and plots all variants. The second redraws the chart from local measurements in `outputs/comparison/`.
 
-先检查文本编解码能否还原原文，再测试因果掩码。修改序列后半段时，关闭 Dropout 后前半段的输出应保持一致。最后用一个小批次反复训练，检查模型能否学会这批样本。
+```powershell
+.\.venv\Scripts\python.exe -m scripts.experiments
+.\.venv\Scripts\python.exe -m scripts.plot_losses
+```
 
-First check that encoding and decoding recover the original text. Then test the causal mask with dropout disabled. Changing later tokens should leave earlier outputs unchanged. Finally, train repeatedly on a tiny batch to verify that the model can fit it.
+## 学习重点 · What to trace
 
-| 实验变量 / Variable | 观察问题 / Question |
-| --- | --- |
-| 层数 / Depth | 增加层数能否降低验证损失？ / Do deeper models reduce validation loss? |
-| 注意力头数 / Head count | 固定嵌入维度时，头数如何影响效果？ / How does head count affect quality at a fixed embedding dimension? |
-| 学习率 / Learning rate | 损失下降的速度和稳定性如何变化？ / How quickly and steadily does loss decrease? |
+沿着一个字符观察数据流。输入与目标错开一位，因果掩码阻止模型看到答案，交叉熵衡量正确字符获得的概率。生成时取最后一行分数，采样后把新字符追加到上下文。
 
-每次只改变一个变量，保持数据切分和训练预算一致。记录参数量、训练耗时、训练与验证损失曲线，并用相同提示词对比生成样例。上面的数值结果来自线性层实验，语言模型需要单独评估。
-
-Vary one setting at a time while keeping the data split and training budget fixed. Record parameter count, training time and both loss curves, then compare samples from identical prompts. The numerical results above come from the linear experiment. The language model requires its own evaluation.
-
-## 设计取舍 · Design trade-offs
-
-字符级分词让每一步预测都容易追踪，但较长的文本需要更多生成步骤。上下文窗口也限制了模型能直接参考的历史。后续可以比较字符级与子词级分词，观察相同计算预算下的生成速度和长文本连贯性。
-
-Character-level tokenization makes each prediction easy to inspect, but longer passages require many generation steps. The context window also limits how much history the model can use directly. A follow-up experiment could compare character and subword tokenization for generation speed and long-range coherence under the same compute budget.
+Trace a single character through the model. Targets shift by one position, the causal mask hides future tokens, and cross-entropy scores the correct character. At generation time the last row of logits drives sampling, and each sampled character extends the context.

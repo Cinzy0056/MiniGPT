@@ -4,12 +4,12 @@
 
 - 来源为 Andrej Karpathy 的 [char-rnn 仓库](https://github.com/karpathy/char-rnn)，[原始文件](https://raw.githubusercontent.com/karpathy/char-rnn/master/data/tinyshakespeare/input.txt)。
 - 下载日期为 2026-12-14（北京时间）。
-- 本地文件为 [input.txt](./input.txt)，采用 UTF-8 编码，共 1,115,394 个字符。
+- 本地文件为 `input.txt`，采用 UTF-8 编码，共 1,115,394 个字符。
 - SHA-256 为 `86c4e6aa9db7c042ec79f339dcb96d42b0075e16b8fc2e86bf0ca57e2dc565ed`。
 
 ## 使用与再分发
 
-本项目只将其用于本地学习和实验。
+本仓库提供下载脚本，语料仅用于本地实验。语料的单独授权条款尚未核实，其他用途请查阅上游说明。
 
 ## 获取与预处理
 
@@ -17,7 +17,7 @@
 
 ## 训练集与验证集切分方案
 
-计划按原文顺序切分，不打乱字符。前 90% 用于训练，余下部分用于验证。当前保留一份完整语料，训练时可在内存中执行以下代码。
+按原文顺序切分，不打乱字符。前 90% 用于训练，余下部分用于验证。当前保留一份完整语料，训练时可在内存中执行以下代码。
 
 ```python
 from pathlib import Path

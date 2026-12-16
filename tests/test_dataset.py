@@ -8,7 +8,7 @@ from minigpt.tokenizer import CharTokenizer
 def test_split_data():
     # 10 个数字按 8:2 切分。tolist() 把张量转成普通 Python 列表。
     data = torch.arange(10)
-    train_data, val_data = split_data(data)
+    train_data, val_data = split_data(data, train_ratio=0.8)
 
     assert train_data.tolist() == [0, 1, 2, 3, 4, 5, 6, 7]
     assert val_data.tolist() == [8, 9]
